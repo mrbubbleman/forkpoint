@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Forkpoint engine demo</title>
+<meta name="claude:search" content="A playable top-down hockey match running a C++ game engine in the browser. Pause to see 256 simulated futures fan out as ghost pucks, click one to play it, rewind time, or drag a skater and watch the futures change. A lag lab below runs two networked players side by side with latency and packet loss sliders. White ice rink on a deep blue ground. Also: rollback, time travel, multiverse AI, WebAssembly simulation.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;600&display=swap">
+<style>
+:root{color-scheme:dark;--bg:#123c8c;--deep:#0c2c69;--ink:#fff;--soft:#c9d8f5;--hot:#ff7a1a}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Barlow,system-ui,sans-serif;overflow-x:clip}
+main,footer>div{max-width:1240px;margin:auto;padding:16px}
+h1,h2,.num,button{font-family:"Barlow Condensed","Arial Narrow",sans-serif}
+button,select{min-height:44px;font-size:19px;font-weight:600;border:0;border-radius:4px;padding:6px 16px;background:var(--deep);color:#fff;cursor:pointer}
+select{font:600 16px Barlow,sans-serif}
+button.main{background:var(--hot);color:#1d0c00}
+:focus-visible{outline:3px solid #fff;outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style></head><body><main>
+<style>
+header{display:flex;align-items:baseline;gap:8px 24px;flex-wrap:wrap;justify-content:space-between}
+h1{font-size:clamp(32px,5vw,46px);line-height:1.05;margin:0}
+#score{font-size:30px;font-weight:700}
+canvas{display:block;width:100%;margin:12px 0 0;touch-action:none;cursor:crosshair}
+#say{min-height:3em;margin:10px 0;font-size:18px}
+#say b{color:#ffb27a}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+#time{width:100%;height:44px;margin:0;accent-color:var(--hot)}
+label{color:var(--soft)}
+</style>
+<header><h1>Forkpoint</h1><div id="score" class="num" aria-live="polite"></div></header>
+<canvas id="rink" aria-label="Hockey rink seen from above, with simulated futures of the puck"></canvas>
+<p id="say">Loading the engine…</p>
+<label for="time">Rewind up to 15 seconds</label>
+<input id="time" type="range" min="0" max="1" value="1">
+<div class="row">
+<button id="play" class="main">Play</button><button id="best">Enter best future</button>
+<button id="shoot">Shoot (J)</button><button id="pass">Pass (K)</button><button id="fresh">New match</button>
+<label for="brain">Blue thinks with</label><select id="brain"><option value="1">simulated futures</option><option value="0">the same script as red</option></select>
+</div></main>
+<style>
+#lab{background:#e9f0f8;color:#0c2045;margin-top:20px}
+#lab>div{max-width:1240px;margin:auto;padding:28px 16px}
+#lab p{margin:0 0 12px;max-width:70ch}
+#pair{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:8px 20px}
+#pair h3{margin:0;font-size:18px}#pair canvas{margin-top:4px}
+#lab label{color:inherit;display:flex;gap:10px;align-items:center;flex:1 1 300px}
+#lab input{flex:1;height:44px;accent-color:#c2410c}
+#lab output{min-width:4em;font-weight:600}
+#lab button{background:#123c8c}#lab :focus-visible{outline-color:#c2410c}
+#labsay{margin-top:12px!important;min-height:3em}
+</style>
+<section id="lab"><div>
+<h2>Lag lab</h2>
+<p>Two complete copies of the game, connected by the real network protocol over a deliberately bad line. You are blue on the left machine. Red is a bot on the right machine. Turn the lag up: your own controls stay just as quick, and red gets corrected as the truth arrives.</p>
+<div id="pair"><section><h3>Your machine</h3><canvas id="mineC" aria-label="The match as your machine sees it"></canvas></section><section><h3>The other player's machine</h3><canvas id="theirsC" aria-label="The match as the other machine sees it"></canvas></section></div>
+<div class="row"><label for="lag">One-way lag <input id="lag" type="range" min="0" max="250" step="5" value="100"><output id="lagO"></output></label>
+<label for="loss">Packets lost <input id="loss" type="range" min="0" max="60" step="1" value="10"><output id="lossO"></output></label></div>
+<div class="row"><button id="labPlay">Play online match</button><button id="labShoot">Shoot (J)</button><button id="labPass">Pass (K)</button></div>
+<p id="labsay"></p>
+</div></section>
+<style>
+footer{background:var(--deep);margin-top:20px}
+footer>div{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px 40px;padding-block:28px}
+h2{font-size:26px;margin:0 0 4px;line-height:1.1}footer p{margin:0;color:var(--soft)}
+code{overflow-wrap:anywhere;color:#fff}
+</style>
+<footer><div>
+<section><h2>Try this</h2><p>Pause, then click a ghost puck to live in that future. Drag any skater while paused and the futures update. While playing, skate the ringed blue player with WASD, arrow keys, or by holding on the ice. Space pauses.</p></section>
+<section><h2>What you are seeing</h2><p>Each ghost is a full match, forked from this instant: 32 plans, 8 rolls of luck each, 1.5 seconds ahead. Orange futures end in a goal for the team with the puck.</p></section>
+<section><h2>Same bits everywhere</h2><p id="proof">Checking a 60-second match against the native build…</p></section>
+</div></footer>
+<script>
+{
+const $=i=>document.getElementById(i),rinkC=$('rink'),still=matchMedia('(prefers-reduced-motion:reduce)').matches;
+const HOR=90,NATIVE='9a235e2994ef6363';
+let cv=rinkC,g=cv.getContext('2d'),labOn=false,labHold=null,labIdle=1e9,labShoot=0,labPass=0,labSeed=1,E,paused=true,fan=null,hover=-1,drag=-1,keys={},hold=null,shootT=0,passT=0,trail=null,S=1,anim=0,last=0,acc=0,lastInput=-1e9;
+const W=()=>new Float32Array(E.memory.buffer,E.world(),93);
+const onto=(c,fn)=>{const o=[cv,g,S];cv=c;g=c.getContext('2d');S=c.width/62;fn();[cv,g,S]=o};
+const X=5,Y=18,VX=31,VY=44,FX=57,FY=69;
+const sx=x=>cv.width/2+x*S,sy=y=>cv.height/2+y*S;
+function size(){const w=cv.clientWidth,d=Math.min(devicePixelRatio||1,2);cv.width=w*d;S=cv.width/62;cv.height=27.6*S;for(const c of[$('mineC'),$('theirsC')]){c.width=c.clientWidth*d;c.height=c.width*27.6/62}cv.style.height=cv.height/d+'px'}
+function doFork(){
+  const t=performance.now(),best=E.fork(HOR),ms=performance.now()-t,b=E.memory.buffer,p=E.futures(),z=E.futureSize();
+  fan={best,ms,f:[]};
+  for(let i=0;i<256;i++){const o=p+i*z,v=new DataView(b,o,20),n=v.getInt32(16,true);
+    fan.f.push({value:v.getFloat32(0,true),goal:v.getFloat32(4,true),n,x:new Float32Array(b,o+20,41).slice(0,n),y:new Float32Array(b,o+184,41).slice(0,n)})}
+  fan.plan=new Float32Array(b,E.planValues(),32).slice();hover=-1;anim=0;say();
+}
+const planName=p=>{const k=E.planKind(p),d=E.planDelay(p);return k==0?(d?'skate, then shoot':'shoot now'):k==1?(d?'skate, then pass to ':'pass now to ')+'number '+(E.planMate(p)%6+1):'keep skating with it'};
+function say(){
+  const c=W()[4],el=$('say');el.textContent='';
+  const add=(t,b)=>{const e=document.createElement(b?'b':'span');e.textContent=t;el.append(e)};
+  if(!paused){add(E.replaying()>=0?'Playing the future you picked. It follows the ghost exactly until you take over.':'Live. Pause any moment to see where it could go.');return}
+  if(!fan)return;
+  const team=c<0?'':c<6?'Blue':'Red',goals=fan.f.filter(f=>f.goal>0).length;
+  add(`256 futures in ${fan.ms.toFixed(1)} ms. `,1);
+  if(c<0)add('The puck is loose, so only luck separates them.');
+  else if(hover>=0){const p=hover>>3;add(`Click to enter this one: ${planName(p)}, ${fan.f[hover].goal>0?'and score.':fan.f[hover].goal<0?'and concede.':'no goal.'} That plan scores in ${fan.f.slice(p*8,p*8+8).filter(f=>f.goal>0).length} of its 8 futures.`)}
+  else add(`${team} scores in ${goals} of them. Best plan on average: ${planName(fan.best)}.`);
+}
+function rink(){
+  const L=30*S,H=13*S,r=8.5*S,cx=cv.width/2,cy=cv.height/2;
+  g.clearRect(0,0,cv.width,cv.height);
+  g.beginPath();g.roundRect(cx-L,cy-H,2*L,2*H,r);g.fillStyle='#f4f8fc';g.fill();
+  g.save();g.clip();
+  const line=(x,c,w)=>{g.fillStyle=c;g.fillRect(sx(x)-w*S/2,cy-H,w*S,2*H)};
+  line(0,'#d8505f',.3);line(-7.6,'#4b7ccb',.3);line(7.6,'#4b7ccb',.3);line(-26,'#d8505f',.1);line(26,'#d8505f',.1);
+  g.lineWidth=.1*S;
+  const ring=(x,y,R,c)=>{g.strokeStyle=c;g.beginPath();g.arc(sx(x),sy(y),R*S,0,7);g.stroke()};
+  ring(0,0,4.5,'#4b7ccb');for(const x of[-20,20])for(const y of[-7,7]){ring(x,y,4.5,'#e59aa3');g.fillStyle='#d8505f';g.beginPath();g.arc(sx(x),sy(y),.3*S,0,7);g.fill()}
+  for(const s of[-1,1]){g.fillStyle='#a9cdf0';g.beginPath();g.arc(sx(26*s),cy,1.9*S,s>0?Math.PI/2:-Math.PI/2,s>0?Math.PI*1.5:Math.PI/2);g.fill();
+    g.fillStyle='#cfd6de';g.fillRect(sx(s>0?26:-27),sy(-.915),S,1.83*S);g.strokeStyle='#b3202f';g.lineWidth=.18*S;g.strokeRect(sx(s>0?26:-27),sy(-.915),S,1.83*S)}
+  g.restore();g.strokeStyle='#fff';g.lineWidth=.45*S;g.beginPath();g.roundRect(cx-L,cy-H,2*L,2*H,r);g.stroke();
+}
+const colour=f=>f.goal>0?'255,106,0':f.goal<0?'20,20,30':'70,105,160';
+function path(f,a,w){g.strokeStyle=`rgba(${colour(f)},${a})`;g.lineWidth=w*S;g.beginPath();for(let i=0;i<f.n;i++)i?g.lineTo(sx(f.x[i]),sy(f.y[i])):g.moveTo(sx(f.x[i]),sy(f.y[i]));g.stroke()}
+function ghost(f,q,a,r){const u=Math.min(q,f.n-1),i=Math.floor(u),j=Math.min(i+1,f.n-1),k=u-i;g.fillStyle=`rgba(${colour(f)},${a})`;g.beginPath();g.arc(sx(f.x[i]+(f.x[j]-f.x[i])*k),sy(f.y[i]+(f.y[j]-f.y[i])*k),r*S,0,7);g.fill()}
+function mine(w){if(w[4]>=0&&w[4]<6&&w[4]>0)return w[4];let b=3,d=1e9;for(let i=1;i<6;i++){const q=(w[X+i]-w[X+12])**2+(w[Y+i]-w[Y+12])**2;if(q<d){d=q;b=i}}return b}
+function draw(now){
+  const w=W();rink();
+  if(paused&&fan){const order=fan.f.map((f,i)=>i).sort((a,b)=>Math.abs(fan.f[a].goal)-Math.abs(fan.f[b].goal));
+    for(const i of order){const f=fan.f[i];path(f,f.goal>0?.3:.1,.09)}
+    const q=still?30:Math.min(30,anim);for(const i of order)ghost(fan.f[i],q,fan.f[i].goal>0?.9:.4,.24);
+    if(hover>=0){path(fan.f[hover],1,.22);ghost(fan.f[hover],q,1,.45)}}
+  if(trail)path(trail,.55,.18);
+  skaters(w,paused?-1:mine(w));
+  $('score').textContent=`Blue ${w[2]}, Red ${w[3]} · ${(new Uint32Array(E.memory.buffer,E.world(),1)[0]/60).toFixed(1)} s`;
+}
+function skaters(w,me){
+  g.textAlign='center';g.textBaseline='middle';
+  for(let i=0;i<12;i++){const x=sx(w[X+i]),y=sy(w[Y+i]),fx=w[FX+i],fy=w[FY+i],c=i<6?'#1450b8':'#c5162e';
+    g.fillStyle='rgba(20,40,80,.16)';g.beginPath();g.ellipse(x+.12*S,y+.2*S,.75*S,.7*S,0,0,7);g.fill();
+    g.strokeStyle='#5b3b1f';g.lineWidth=.16*S;g.lineCap='round';g.beginPath();g.moveTo(x+(fx*.3-fy*.4)*S,y+(fy*.3+fx*.4)*S);g.lineTo(x+fx*1.05*S,y+fy*1.05*S);g.stroke();
+    g.fillStyle=c;g.beginPath();g.ellipse(x,y,.5*S,.78*S,Math.atan2(fy,fx),0,7);g.fill();
+    g.fillStyle=i%6?'#fff':'#ffd9a8';g.beginPath();g.arc(x,y,.42*S,0,7);g.fill();
+    g.fillStyle=c;g.font=`700 ${.62*S}px "Barlow Condensed",sans-serif`;g.fillText(i%6?i%6+1:'G',x,y+.03*S);
+    if(i==me||i==drag&&cv==rinkC){g.strokeStyle='#ff7a1a';g.lineWidth=.16*S;g.beginPath();g.arc(x,y,1.15*S,0,7);g.stroke()}}
+  g.fillStyle='#0c0f14';g.beginPath();g.arc(sx(w[X+12]),sy(w[Y+12]),.24*S,0,7);g.fill();
+}
+const stick=()=>[(keys.d||keys.arrowright?1:0)-(keys.a||keys.arrowleft?1:0),(keys.s||keys.arrowdown?1:0)-(keys.w||keys.arrowup?1:0)];
+function labFrame(dt){
+  const lag=+$('lag').value,loss=+$('loss').value;$('lagO').textContent=lag+' ms';$('lossO').textContent=loss+'%';
+  if(labOn){
+    let[ax,ay]=stick();const me=E.labStat(6),w=new Float32Array(E.memory.buffer,E.labWorld(0),93);
+    if(labHold){ax=labHold.x-w[X+me];ay=labHold.y-w[Y+me]}
+    const l=Math.hypot(ax,ay);if(l>1){ax/=l;ay/=l}
+    labShoot=Math.max(0,labShoot-dt);labPass=Math.max(0,labPass-dt);
+    labIdle=ax||ay||labShoot||labPass?0:labIdle+dt;
+    E.labRun(dt,ax,ay,(labShoot?1:0)|(labPass?2:0)|(labIdle<.5?4:0),lag,loss);
+    if(E.labStat(5)>2){labSeed++;E.labStart(labSeed)}
+  }
+  for(const[c,n]of[['mineC',0],['theirsC',1]])onto($(c),()=>{const w=new Float32Array(E.memory.buffer,E.labWorld(n),93);rink();skaters(w,n?-1:E.labStat(6))});
+  const depth=E.labStat(1),hs=E.labStat(3);
+  $('labsay').textContent=`Round trip ${Math.max(0,E.labStat(2)).toFixed(0)} ms. History rewritten ${E.labStat(0)} times, most recently ${depth} tick${depth==1?'':'s'} deep. `+(hs?`Both machines have agreed on ${hs} state hashes. `:'')+(E.labStat(4)>0?`Waited ${E.labStat(4)} ticks because the other side was too far away to guess.`:'');
+}
+function labSet(on){labOn=on;$('labPlay').textContent=on?'Pause online match':'Play online match';if(on&&!paused)pause(true)}
+function live(){
+  const w=W(),me=mine(w);let[ax,ay]=stick();
+  if(hold){ax=hold.x-w[X+me];ay=hold.y-w[Y+me];const l=Math.hypot(ax,ay);if(l<.4)ax=ay=0;else{ax/=l;ay/=l}}
+  const now=performance.now();if(ax||ay||hold||shootT||passT)lastInput=now;
+  const on=now-lastInput<500?1:0,has=w[4]==me;let rel=0,tx=0,ty=0,sp=34;
+  if(has&&shootT){rel=1;tx=26;ty=w[Y+6]>0?-.72:.72}
+  else if(has&&passT){rel=1;sp=18;let b=-1e9;for(let i=1;i<6;i++){if(i==me)continue;let near=9;for(let j=6;j<12;j++)near=Math.min(near,Math.hypot(w[X+i]-w[X+j],w[Y+i]-w[Y+j]));const q=w[X+i]*.3+near;if(q>b){b=q;tx=w[X+i]+w[VX+i]*.4;ty=w[Y+i]+w[VY+i]*.4}}}
+  shootT=Math.max(0,shootT-1);passT=Math.max(0,passT-1);if(rel)shootT=passT=0;
+  E.tick(+$('brain').value,on,me,ax,ay,rel,tx,ty,sp);
+  if(trail&&E.replaying()<0)trail=null;
+}
+function frame(now){
+  const dt=Math.min(.1,(now-last)/1000||0);last=now;
+  if(!paused){const was=E.replaying();acc+=dt*60;while(acc>=1){acc--;live()}if(was>=0&&E.replaying()<0)say();$('time').max=E.length();$('time').value=E.position()}
+  else{anim+=dt*20;if(anim>45)anim=0}
+  draw(now);const lr=$('lab').getBoundingClientRect();if(lr.top<innerHeight&&lr.bottom>0)labFrame(dt);requestAnimationFrame(frame);
+}
+function pause(p){paused=p;if(!p)labSet(false);$('play').textContent=p?'Play':'Pause and fork';acc=0;if(p){trail=null;doFork()}else fan=null;$('best').disabled=!p;say()}
+function enter(i){trail=fan.f[i];E.enter(i);lastInput=-1e9;hold=null;pause(false)}
+function begin(){E.init(($('fresh').seed=($('fresh').seed||40)+1));for(let i=0;i<3000;i++){const w=W();if(w[4]>0&&w[4]<6&&w[X+12]>9&&w[X+12]<18&&Math.abs(w[Y+12])<8&&i>60)break;E.tick(0,0,0,0,0,0,0,0,0)}$('time').max=E.length();$('time').value=E.position();pause(true)}
+const at=e=>{const r=cv.getBoundingClientRect(),k=cv.width/r.width;return{x:((e.clientX-r.left)*k-cv.width/2)/S,y:((e.clientY-r.top)*k-cv.height/2)/S}};
+function pick(p){if(!fan)return-1;let b=-1,d=1.1;const q=still?30:Math.min(30,anim);
+  fan.f.forEach((f,i)=>{const u=Math.min(Math.floor(q),f.n-1),near=Math.hypot(f.x[u]-p.x,f.y[u]-p.y)*.6;let m=near;for(let k=4;k<f.n;k++)m=Math.min(m,Math.hypot(f.x[k]-p.x,f.y[k]-p.y));if(f.goal>0)m-=.15;if(m<d){d=m;b=i}});return b}
+cv.onpointerdown=e=>{const p=at(e),w=W();cv.setPointerCapture(e.pointerId);
+  if(!paused){hold=p;return}
+  for(let i=0;i<12;i++)if(Math.hypot(w[X+i]-p.x,w[Y+i]-p.y)<(e.pointerType=='touch'?1.4:.9)){drag=i;return}
+  const i=pick(p);if(i>=0)enter(i)};
+cv.onpointermove=e=>{const p=at(e);if(hold)hold=p;else if(drag>=0){const a=anim;E.move(drag,p.x,p.y);doFork();anim=a;$('time').max=E.length()}
+  else if(paused){const h=pick(p);if(h!=hover){hover=h;say()}}};
+cv.onpointerup=cv.onpointercancel=()=>{hold=null;drag=-1};cv.onpointerleave=()=>{if(hover>=0){hover=-1;say()}};
+onkeydown=e=>{const k=e.key.toLowerCase(),t=e.target.tagName;if(t=='SELECT'||t=='INPUT'||e.ctrlKey||e.metaKey)return;
+  if(k==' '&&t!='BUTTON'){e.preventDefault();if(labOn)labSet(false);else pause(!paused)}if(k.startsWith('arrow'))e.preventDefault();if(k=='j')labOn?labShoot=.25:shootT=15;if(k=='k')labOn?labPass=.25:passT=15;keys[k]=1};
+onkeyup=e=>{keys[e.key.toLowerCase()]=0};onblur=()=>{keys={}};
+$('play').onclick=()=>pause(!paused);$('best').onclick=()=>{if(fan){const p=fan.best*8;let b=p;for(let i=p;i<p+8;i++)if(fan.f[i].value>fan.f[b].value)b=i;enter(b)}};
+$('shoot').onclick=()=>{shootT=15};$('pass').onclick=()=>{passT=15};$('fresh').onclick=begin;
+$('labPlay').onclick=()=>labSet(!labOn);$('labShoot').onclick=()=>{labShoot=.25};$('labPass').onclick=()=>{labPass=.25};
+{const c=$('mineC'),p=e=>{const b=c.getBoundingClientRect();return{x:((e.clientX-b.left)/b.width-.5)*62,y:((e.clientY-b.top)/b.height-.5)*27.6}};
+c.onpointerdown=e=>{if(!labOn)labSet(true);c.setPointerCapture(e.pointerId);labHold=p(e)};c.onpointermove=e=>{if(labHold)labHold=p(e)};c.onpointerup=c.onpointercancel=()=>{labHold=null}}
+$('time').oninput=e=>{const v=+e.target.value;E.scrub(v);trail=null;pause(true)};
+const bytes=Uint8Array.from(atob('@@WASM@@'),c=>c.charCodeAt(0));
+const none=new Proxy({},{get:()=>()=>0});
+WebAssembly.instantiate(bytes,{wasi_snapshot_preview1:none}).then(r=>{E=r.instance.exports;E._initialize?.();window.engine=E;E.labStart(labSeed);E.labRun(6,0,0,0,100,10);size();new ResizeObserver(size).observe(cv.parentElement);begin();requestAnimationFrame(frame);
+  const h=BigInt.asUintN(64,E.selfTest()).toString(16).padStart(16,'0'),p=$('proof');p.textContent=(h===NATIVE?'Your browser just simulated a 60-second match and landed on exactly the same state hash as the native AVX2 build: ':'Mismatch with the native build. This browser got ');const c=document.createElement('code');c.textContent=h;p.append(c)
+}).catch(e=>{$('say').textContent='The engine could not start in this browser: '+e.message});
+}
+</script></body></html>
